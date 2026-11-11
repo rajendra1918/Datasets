@@ -1,0 +1,114 @@
+// =====================================================================
+// Annapurna Mart — Direct Lake semantic model
+// Fabric Data Days 2026 · Telugu Edition · Power BI, Direct Lake & Semantic Models
+// Fictional company, synthetic data. Tables come from annapurna_direct_lake_demo.ipynb
+// =====================================================================
+
+// ---------------------------------------------------------------------
+// 1. RELATIONSHIPS (many-to-one, single direction)
+// ---------------------------------------------------------------------
+//   fact_sales[SalesDate]  →  dim_date[Date]
+//   fact_sales[StoreKey]   →  dim_store[StoreKey]
+//   fact_sales[ProductKey] →  dim_product[ProductKey]
+//
+//   Then: mark dim_date as date table (Date column), hide all key columns,
+//   sort dim_date[Month] by MonthNo and dim_date[DayOfWeek] by DayOfWeekNo.
+
+// ---------------------------------------------------------------------
+// 2. MEASURES (create on fact_sales; put them in a "Measures" display folder)
+//    Add the description text to each measure's Description — Copilot reads it.
+// ---------------------------------------------------------------------
+
+// Description: Sales value after discounts, in INR.
+// Format: \₹#,##0
+Net Sales =
+SUM ( fact_sales[NetAmount] )
+
+// Description: Sales value before discounts (quantity × unit price).
+Gross Sales =
+SUMX ( fact_sales, fact_sales[Quantity] * fact_sales[UnitPrice] )
+
+// Description: Total discount given, in INR.
+Discount Amount =
+SUM ( fact_sales[Discount] )
+
+// Description: Discount as a share of gross sales. Format: 0.0%
+Discount % =
+DIVIDE ( [Discount Amount], [Gross Sales] )
+
+// Description: Number of units sold.
+Units Sold =
+SUM ( fact_sales[Quantity] )
+
+// Description: Number of sales line items. Use this card in the live demo.
+Rows Loaded =
+COUNTROWS ( fact_sales )
+
+// Description: Average value of one sales line item.
+Avg Line Value =
+DIVIDE ( [Net Sales], [Rows Loaded] )
+
+// Description: Net sales for the same period last year.
+Net Sales LY =
+CALCULATE ( [Net Sales], SAMEPERIODLASTYEAR ( dim_date[Date] ) )
+
+// Description: Year-over-year growth of net sales. Format: 0.0%
+YoY % =
+DIVIDE ( [Net Sales] - [Net Sales LY], [Net Sales LY] )
+
+// Description: Month-to-date net sales.
+Net Sales MTD =
+TOTALMTD ( [Net Sales], dim_date[Date] )
+
+// Description: Latest date that has sales data.
+Latest Sales Date =
+CALCULATE ( MAX ( fact_sales[SalesDate] ), REMOVEFILTERS () )
+
+// Description: Net sales on the latest day with data. Jumps when today's rows are appended.
+// (Avoids TODAY(), which returns UTC time in the Power BI service.)
+Net Sales Latest Day =
+VAR LatestDay = [Latest Sales Date]
+RETURN
+    CALCULATE ( [Net Sales], REMOVEFILTERS ( dim_date ), dim_date[Date] = LatestDay )
+
+// Description: Rank of the store by net sales (1 = highest).
+Store Rank =
+IF (
+    ISINSCOPE ( dim_store[StoreName] ),
+    RANKX ( ALLSELECTED ( dim_store[StoreName] ), [Net Sales], , DESC, DENSE )
+)
+
+// Description: Share of net sales within the current category/state selection. Format: 0.0%
+Net Sales Share % =
+DIVIDE ( [Net Sales], CALCULATE ( [Net Sales], ALLSELECTED ( dim_store ) ) )
+
+// ---------------------------------------------------------------------
+// 3. ROW-LEVEL SECURITY (Manage roles → table dim_store)
+// ---------------------------------------------------------------------
+// Role "Telangana":
+[State] = "Telangana"
+
+// Role "Andhra Pradesh":
+[State] = "Andhra Pradesh"
+
+// Demo tip: Manage roles → "View as" role Telangana to show the filter.
+// With Direct Lake on OneLake, RLS defined in the model works without DirectQuery fallback.
+
+// ---------------------------------------------------------------------
+// 4. DAX QUERY VIEW — run to verify the model (and to show framing live)
+// ---------------------------------------------------------------------
+EVALUATE
+SUMMARIZECOLUMNS (
+    dim_store[State],
+    "Net Sales", [Net Sales],
+    "YoY %", [YoY %],
+    "Rows", [Rows Loaded]
+)
+ORDER BY [Net Sales] DESC
+
+EVALUATE
+ROW (
+    "Latest date", [Latest Sales Date],
+    "Net sales latest day", [Net Sales Latest Day],
+    "Rows loaded", [Rows Loaded]
+)
